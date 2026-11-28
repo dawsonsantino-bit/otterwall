@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Otterwall Dashboard</title>
+<style>
+  :root {
+    --bg: #f5f3ee; --panel: #ffffff; --ink: #1c2629; --muted: #66757a; --line: #e2ded5;
+    --accent: #1f6f78; --allow: #2f7d4f; --challenge: #9a6b00; --rate: #b85c00; --honeypot: #7a3fa0; --flag: #b3261e; --block: #444;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #101618; --panel: #172024; --ink: #e4ebe8; --muted: #8fa0a4; --line: #26343a;
+      --accent: #5fb7bf; --allow: #5cc285; --challenge: #e0b341; --rate: #f0904a; --honeypot: #c193e0; --flag: #ff7a70; --block: #aaa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; }
+  header .mode { margin-left: auto; font-size: 12px; color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; padding: 16px 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 16px; } }
+  .stats { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .stat .v { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .k { color: var(--muted); font-size: 12px; }
+  h2 { font-size: 14px; margin: 0 0 10px; }
+  .feed { max-height: 70vh; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 6px; position: sticky; top: 0; background: var(--panel); }
+  td { padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  td.path { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+  .why { color: var(--muted); font-size: 12px; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap; }
+  .allow { background: var(--allow); } .challenge { background: var(--challenge); } .rate_limit { background: var(--rate); }
+  .honeypot { background: var(--honeypot); } .flag_for_human { background: var(--flag); } .block { background: var(--block); }
+  .other { background: var(--muted); }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); width: 70px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; }
+  .case { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .case .ip { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+  .case ul { margin: 6px 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+  button { font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.danger { border-color: var(--flag); color: var(--flag); }
+  button:disabled { opacity: .5; cursor: default; }
+  .pill { font-size: 11px; color: var(--muted); }
+  a { color: var(--accent); }
+  .empty { color: var(--muted); font-size: 13px; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <span style="font-size:26px" aria-hidden="true">🦦</span>
+  <h1>Otterwall</h1>
+  <span class="pill">the AI that guards the gate</span>
+  <span class="mode" id="mode"></span>
+</header>
+<main>
+  <section class="stats" id="stats"></section>
+  <section class="card">
+    <h2>Live traffic</h2>
+    <div class="feed">
+      <table>
+        <thead><tr><th>Time</th><th>Client</th><th>Request</th><th>Score</th><th>Action</th></tr></thead>
+        <tbody id="feed"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Human approval queue</h2>
+    <div id="cases"><p class="empty">No cases yet.</p></div>
+    <p class="note">Otterwall contains bots on its own (challenge, rate limit, honeypot). Permanent bans and
+      law-enforcement referrals happen only when a named reviewer approves them here. Approved referral packages are
+      exported for you to submit yourself. Nothing is sent automatically.</p>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const ACTION_COLORS = { allow: '--allow', challenge: '--challenge', rate_limit: '--rate', honeypot: '--honeypot', flag_for_human: '--flag', block: '--block' };
+let reviewer = localStorage.getItem('ow_reviewer') || '';
+
+function badge(action) { return `<span class="badge ${ACTION_COLORS[action] ? action : 'other'}">${esc(action)}</span>`; }
+
+function row(e) {
+  const t = new Date(e.ts).toLocaleTimeString();
+  if (e.type === 'request') {
+    const pct = Math.round((e.score ?? 0) * 100);
+    const color = `var(${ACTION_COLORS[e.action] || '--muted'})`;
+    const why = (e.reasons || []).filter((r) => r.weight > 0).slice(0, 2).map((r) => esc(r.detail)).join(' · ');
+    return `<tr><td>${t}</td><td>${esc(e.clientKey)}</td><td class="path">${esc(e.method)} ${esc(e.path)}<div class="why">${why}</div></td>
+      <td><div class="bar"><i style="width:${pct}%;background:${color}"></i></div>${(e.score ?? 0).toFixed(2)}</td><td>${badge(e.action)}</td></tr>`;
+  }
+  const label = e.type === 'review_decision' ? `${esc(e.reviewer)}: ${esc(e.verdict)} ${esc(e.proposal)}`
+    : e.type === 'case_opened' ? `case opened ${esc(e.caseId)}` : `${esc(e.method || '')} ${esc(e.path || '')} → ${esc(e.template || e.type)}`;
+  return `<tr><td>${t}</td><td>${esc(e.clientKey)}</td><td class="path why">${label}</td><td></td><td>${badge(e.type === 'review_decision' ? 'human' : e.type.replace('honeypot_', 'hp:'))}</td></tr>`;
+}
+
+function addEvent(e) {
+  const tbody = $('#feed');
+  tbody.insertAdjacentHTML('afterbegin', row(e));
+  while (tbody.rows.length > 300) tbody.deleteRow(-1);
+}
+
+// Absolute, credential-free base URL (fetch rejects URLs that inherit user:pass@ from the page).
+const API = location.origin + location.pathname.replace(/\/?$/, '/') + 'api';
+
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, opts);
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  return res.json();
+}
+
+async function loadStats() {
+  const s = await api('/stats');
+  $('#mode').textContent = `mode: ${s.mode}`;
+  const cards = [['Requests', s.requests], ['Clients', s.clients], ['Allowed', s.actions.allow || 0],
+    ['Challenged', s.actions.challenge || 0], ['Rate-limited', s.actions.rate_limit || 0],
+    ['Honeypotted', (s.actions.honeypot || 0) + (s.actions.flag_for_human || 0)], ['Pending review', s.pendingCases], ['Human bans', s.bans]];
+  $('#stats').innerHTML = cards.map(([k, v]) => `<div class="card stat"><div class="v">${v}</div><div class="k">${k}</div></div>`).join('');
+}
+
+function proposalControls(c, key, label) {
+  const p = c.proposals[key];
+  if (p.status !== 'pending') {
+    const extra = key === 'law_enforcement_referral' && p.status === 'approved'
+      ? ` · <a href="./api/cases/${c.id}/package?format=md" target="_blank">package (md)</a> · <a href="./api/cases/${c.id}/package">package (json)</a>` : '';
+    return `<div class="row"><span class="pill">${label}: <b>${esc(p.status)}</b> by ${esc(p.reviewer)}${extra}</span></div>`;
+  }
+  return `<div class="row"><span class="pill">${label}:</span>
+    <button class="danger" data-case="${c.id}" data-p="${key}" data-v="approve">Approve</button>
+    <button data-case="${c.id}" data-p="${key}" data-v="reject">Reject</button></div>`;
+}
+
+async function loadCases() {
+  const cases = await api('/cases');
+  if (!cases.length) { $('#cases').innerHTML = '<p class="empty">No cases yet.</p>'; return; }
+  $('#cases').innerHTML = cases.map((c) => {
+    const s = c.summary || {};
+    const signals = (s.topSignals || []).map((t) => `<li>${esc(t.key)} ×${t.count}</li>`).join('');
+    return `<div class="case"><div><span class="ip">${esc(c.clientKey)}</span> <span class="pill">${esc(c.id)} · ${esc(c.status)}</span></div>
+      <div class="pill">${s.totalRequests ?? 0} requests · ${s.honeypotInteractions ?? 0} honeypot hits · ${s.credentialAttempts ?? 0} credential attempts · max score ${s.maxScore ?? '–'}</div>
+      <div class="pill">${esc((s.userAgents || [])[0] || '')}</div>
+      <ul>${signals}</ul>
+      <div class="row"><a href="./api/cases/${c.id}/report?format=md" target="_blank">Evidence report</a>
+        <button data-refresh="${c.id}">Refresh evidence</button></div>
+      ${proposalControls(c, 'permanent_ban', 'Permanent ban')}
+      ${proposalControls(c, 'law_enforcement_referral', 'LE referral')}</div>`;
+  }).join('');
+}
+
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (!reviewer) { reviewer = (prompt('Your name (recorded with every decision):') || '').trim(); localStorage.setItem('ow_reviewer', reviewer); }
+  if (!reviewer) return;
+  const headers = { 'content-type': 'application/json', 'x-otterwall-reviewer': reviewer };
+  b.disabled = true;
+  try {
+    if (b.dataset.refresh) await api(`/cases/${b.dataset.refresh}/refresh`, { method: 'POST', headers, body: '{}' });
+    else {
+      const verb = b.dataset.v === 'approve' ? 'APPROVE' : 'REJECT';
+      if (!confirm(`${verb} ${b.dataset.p.replace(/_/g, ' ')} for this case? This is recorded under "${reviewer}".`)) return;
+      await api(`/cases/${b.dataset.case}/decide`, { method: 'POST', headers, body: JSON.stringify({ proposal: b.dataset.p, verdict: b.dataset.v }) });
+    }
+    await Promise.all([loadCases(), loadStats()]);
+  } catch (e) { alert(e.message); } finally { b.disabled = false; }
+});
+
+(async () => {
+  const events = await api('/events?limit=150');
+  events.reverse().forEach(addEvent);
+  await Promise.all([loadStats(), loadCases()]);
+  const es = new EventSource(API + '/stream');
+  es.addEventListener('event', (m) => addEvent(JSON.parse(m.data)));
+  es.addEventListener('case', () => loadCases());
+  setInterval(loadStats, 2000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+{
+  "name": "otterwall",
+  "version": "0.1.0",
+  "description": "An autonomous AI defense agent that detects, contains, and profiles malicious bot traffic on your own infrastructure, and drafts evidence packages for human review.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "demo": "node src/server.js",
+    "simulate": "node scripts/simulate.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "keywords": [
+    "bot-detection",
+    "security",
+    "honeypot",
+    "express",
+    "middleware",
+    "active-defense",
+    "threat-intel"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.1.0"
+  },
+  "optionalDependencies": {
+    "@supabase/supabase-js": "^2.45.0"
+  }
+}
